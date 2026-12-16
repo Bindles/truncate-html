@@ -70,6 +70,7 @@ assert_eq!(truncate_with("<p>Hello world again</p>", &options), "<p>Hello…</p>
 - **Ellipsis.** The ellipsis is appended after the visible limit and is not counted toward `max_chars`. It is escaped as text (`&`, `<`, `>` become entities) so an ellipsis cannot inject tags. An empty ellipsis adds nothing.
 - **Zero limit.** `max_chars = 0` returns only the escaped ellipsis, with no wrapper tags.
 - **Doctype and processing instructions** are preserved before the cut, count zero visible characters, and never go on the closing stack.
+- **Allocation behaviour.** Tokenization borrows slices from the input, so text units, entities and tag names do not allocate. The public wrappers call one internal truncation routine and do not build an options value. Closing tags are found with a case-insensitive byte scan instead of lowercasing the remaining input.
 
 ## Divergences and limits
 

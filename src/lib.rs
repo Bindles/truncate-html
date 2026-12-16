@@ -104,10 +104,7 @@ impl Default for TruncateOptions {
 /// );
 /// ```
 pub fn truncate_html(input: &str, max_chars: usize, ellipsis: &str) -> String {
-    truncate_with(
-        input,
-        &TruncateOptions::new(max_chars).ellipsis(ellipsis.to_string()),
-    )
+    truncate_impl(input, max_chars, ellipsis, false)
 }
 
 /// Truncate HTML at a word boundary within `max_chars` visible characters.
@@ -122,12 +119,7 @@ pub fn truncate_html(input: &str, max_chars: usize, ellipsis: &str) -> String {
 /// );
 /// ```
 pub fn truncate_html_words(input: &str, max_chars: usize, ellipsis: &str) -> String {
-    truncate_with(
-        input,
-        &TruncateOptions::new(max_chars)
-            .ellipsis(ellipsis.to_string())
-            .word_boundary(true),
-    )
+    truncate_impl(input, max_chars, ellipsis, true)
 }
 
 /// Truncate HTML with explicit options.
@@ -144,21 +136,23 @@ pub fn truncate_html_words(input: &str, max_chars: usize, ellipsis: &str) -> Str
 /// );
 /// ```
 pub fn truncate_with(input: &str, options: &TruncateOptions) -> String {
-    let pieces = tokenize(input);
-    let units: Vec<bool> = pieces
-        .iter()
-        .filter_map(|piece| match piece {
-            Piece::Text { whitespace, .. } => Some(*whitespace),
-            Piece::Tag { .. } => None,
-        })
-        .collect();
+    truncate_impl(
+        input,
+        options.max_chars,
+        &options.ellipsis,
+        options.word_boundary,
+    )
+}
 
-    if units.len() <= options.max_chars {
+fn truncate_impl(input: &str, max_chars: usize, ellipsis: &str, word_boundary: bool) -> String {
+    let (pieces, units) = tokenize(input);
+
+    if units.len() <= max_chars {
         return input.to_string();
     }
 
-    let mut cut = options.max_chars;
-    if options.word_boundary {
+    let mut cut = max_chars;
+    if word_boundary {
         if cut > 0 && cut < units.len() && !units[cut - 1] && !units[cut] {
             if let Some(position) = units[..cut].iter().rposition(|whitespace| *whitespace) {
                 cut = position;
@@ -170,7 +164,7 @@ pub fn truncate_with(input: &str, options: &TruncateOptions) -> String {
     }
 
     let mut out = String::new();
-    let mut stack: Vec<String> = Vec::new();
+    let mut stack: Vec<&str> = Vec::new();
     let mut used = 0;
 
     for piece in &pieces {
@@ -187,46 +181,51 @@ pub fn truncate_with(input: &str, options: &TruncateOptions) -> String {
                 out.push_str(raw);
                 if !name.is_empty() {
                     if *closing {
-                        if let Some(position) = stack.iter().rposition(|open| open == name) {
+                        if let Some(position) = stack
+                            .iter()
+                            .rposition(|open| open.eq_ignore_ascii_case(name))
+                        {
                             stack.truncate(position);
                         }
                     } else if !*void {
-                        stack.push(name.clone());
+                        stack.push(name);
                     }
                 }
             }
-            Piece::Text { raw, .. } => {
+            Piece::Text { raw } => {
                 out.push_str(raw);
                 used += 1;
             }
         }
     }
 
-    out.push_str(&escape_text(&options.ellipsis));
+    push_escaped_text(&mut out, ellipsis);
     for name in stack.iter().rev() {
         out.push_str("</");
-        out.push_str(name);
+        for byte in name.bytes() {
+            out.push(byte.to_ascii_lowercase() as char);
+        }
         out.push('>');
     }
     out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Piece {
+enum Piece<'a> {
     Text {
-        raw: String,
-        whitespace: bool,
+        raw: &'a str,
     },
     Tag {
-        raw: String,
-        name: String,
+        raw: &'a str,
+        name: &'a str,
         closing: bool,
         void: bool,
     },
 }
 
-fn tokenize(input: &str) -> Vec<Piece> {
+fn tokenize(input: &str) -> (Vec<Piece<'_>>, Vec<bool>) {
     let mut pieces = Vec::new();
+    let mut units = Vec::new();
     let bytes = input.as_bytes();
     let mut index = 0;
 
@@ -240,13 +239,14 @@ fn tokenize(input: &str) -> Vec<Piece> {
                 }
                 continue;
             }
-            if let Some((end, raw)) = scan_tag(input, index) {
+            if let Some(end) = scan_tag(input, index) {
+                let raw = &input[index..end];
                 let inner = &raw[1..raw.len() - 1];
                 let trimmed = inner.trim();
                 if trimmed.starts_with('!') || trimmed.starts_with('?') {
                     pieces.push(Piece::Tag {
                         raw,
-                        name: String::new(),
+                        name: "",
                         closing: false,
                         void: true,
                     });
@@ -266,16 +266,22 @@ fn tokenize(input: &str) -> Vec<Piece> {
                     })
                     .count();
                 if name_len == 0 {
-                    push_text_char(&mut pieces, '<');
+                    pieces.push(Piece::Text {
+                        raw: &input[index..index + 1],
+                    });
+                    units.push(false);
                     index += 1;
                     continue;
                 }
-                let name = after_slash[..name_len].to_ascii_lowercase();
+                let name = &after_slash[..name_len];
                 let self_closing = trimmed.ends_with('/');
-                if !closing && !self_closing && matches!(name.as_str(), "script" | "style") {
-                    if let Some(relative) = find_closing_tag(&input[end..], &name) {
+                if !closing
+                    && !self_closing
+                    && (name.eq_ignore_ascii_case("script") || name.eq_ignore_ascii_case("style"))
+                {
+                    if let Some(relative) = find_closing_tag(&input[end..], name) {
                         let close_start = end + relative;
-                        if let Some((close_end, _)) = scan_tag(input, close_start) {
+                        if let Some(close_end) = scan_tag(input, close_start) {
                             index = close_end;
                         } else {
                             index = input.len();
@@ -285,7 +291,7 @@ fn tokenize(input: &str) -> Vec<Piece> {
                     }
                     continue;
                 }
-                let void = self_closing || is_void(&name);
+                let void = self_closing || is_void(name);
                 pieces.push(Piece::Tag {
                     raw,
                     name,
@@ -295,7 +301,10 @@ fn tokenize(input: &str) -> Vec<Piece> {
                 index = end;
                 continue;
             }
-            push_text_char(&mut pieces, '<');
+            pieces.push(Piece::Text {
+                raw: &input[index..index + 1],
+            });
+            units.push(false);
             index += 1;
             continue;
         }
@@ -303,9 +312,9 @@ fn tokenize(input: &str) -> Vec<Piece> {
         if bytes[index] == b'&' {
             if let Some(length) = entity_len(&input[index..]) {
                 pieces.push(Piece::Text {
-                    raw: input[index..index + length].to_string(),
-                    whitespace: false,
+                    raw: &input[index..index + length],
                 });
+                units.push(false);
                 index += length;
                 continue;
             }
@@ -313,25 +322,18 @@ fn tokenize(input: &str) -> Vec<Piece> {
 
         if let Some(ch) = input[index..].chars().next() {
             pieces.push(Piece::Text {
-                raw: ch.to_string(),
-                whitespace: ch.is_whitespace(),
+                raw: &input[index..index + ch.len_utf8()],
             });
+            units.push(ch.is_whitespace());
             index += ch.len_utf8();
         } else {
             break;
         }
     }
-    pieces
+    (pieces, units)
 }
 
-fn push_text_char(pieces: &mut Vec<Piece>, ch: char) {
-    pieces.push(Piece::Text {
-        raw: ch.to_string(),
-        whitespace: ch.is_whitespace(),
-    });
-}
-
-fn scan_tag(input: &str, start: usize) -> Option<(usize, String)> {
+fn scan_tag(input: &str, start: usize) -> Option<usize> {
     let bytes = input.as_bytes();
     let mut index = start + 1;
     let mut quote: Option<u8> = None;
@@ -345,7 +347,7 @@ fn scan_tag(input: &str, start: usize) -> Option<(usize, String)> {
             }
             None => match byte {
                 b'\'' | b'"' => quote = Some(byte),
-                b'>' => return Some((index + 1, input[start..=index].to_string())),
+                b'>' => return Some(index + 1),
                 _ => {}
             },
         }
@@ -355,20 +357,33 @@ fn scan_tag(input: &str, start: usize) -> Option<(usize, String)> {
 }
 
 fn find_closing_tag(tail: &str, name: &str) -> Option<usize> {
-    let lower = tail.to_ascii_lowercase();
-    let needle = format!("</{name}");
-    let mut from = 0;
-    while let Some(found) = lower[from..].find(&needle) {
-        let absolute = from + found;
-        let after = absolute + needle.len();
-        if let Some(byte) = lower.as_bytes().get(after) {
-            if matches!(byte, b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r') {
-                return Some(absolute);
-            }
-        }
-        from = absolute + 2;
+    let bytes = tail.as_bytes();
+    let needle = name.as_bytes();
+    let needed = 3 + needle.len();
+    if bytes.len() < needed {
+        return None;
     }
-    None
+    let mut index = 0;
+    loop {
+        if bytes[index] != b'<' {
+            let offset = bytes[index..].iter().position(|&byte| byte == b'<')?;
+            index += offset;
+        }
+        if index + needed <= bytes.len()
+            && bytes[index + 1] == b'/'
+            && bytes[index + 2..index + 2 + needle.len()].eq_ignore_ascii_case(needle)
+            && matches!(
+                bytes[index + 2 + needle.len()],
+                b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r'
+            )
+        {
+            return Some(index);
+        }
+        index += 1;
+        if index >= bytes.len() {
+            return None;
+        }
+    }
 }
 
 fn entity_len(input: &str) -> Option<usize> {
@@ -417,27 +432,15 @@ fn entity_len(input: &str) -> Option<usize> {
 }
 
 fn is_void(name: &str) -> bool {
-    matches!(
-        name,
-        "area"
-            | "base"
-            | "br"
-            | "col"
-            | "embed"
-            | "hr"
-            | "img"
-            | "input"
-            | "link"
-            | "meta"
-            | "param"
-            | "source"
-            | "track"
-            | "wbr"
-    )
+    const VOID: [&str; 14] = [
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+        "source", "track", "wbr",
+    ];
+    VOID.iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
-fn escape_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+fn push_escaped_text(out: &mut String, text: &str) {
     for ch in text.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
@@ -446,5 +449,4 @@ fn escape_text(text: &str) -> String {
             other => out.push(other),
         }
     }
-    out
 }
