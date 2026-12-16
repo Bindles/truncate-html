@@ -1,0 +1,13 @@
+[package]
+name = "truncate-html"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+authors = ["Bindles"]
+description = "HTML-aware text truncation that keeps open tags balanced, shaped like the truncate_html gem."
+repository = "https://github.com/Bindles/truncate-html"
+homepage = "https://bindles-rust-ports-7k5h3q.freebuff.site/docs/truncate-html"
+readme = "README.md"
+keywords = ["rustports", "rust", "rails"]
+categories = ["development-tools"]
