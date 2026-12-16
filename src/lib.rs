@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 //! HTML-aware truncation shaped like the
 //! [`truncate_html`](https://github.com/ianheggie/truncate_html) gem.
 //!
