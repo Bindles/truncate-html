@@ -29,10 +29,14 @@
 //!   comments, void elements and self-closing tags, but it does not build a DOM
 //!   and does not repair malformed nesting or optional end tags.
 //! - Comments and `<script>` / `<style>` blocks are dropped when truncation
-//!   happens. If the whole input fits, it is returned unchanged.
-//! - Visible length counts Unicode scalar values after entities are kept
-//!   together as one unit. The ellipsis is added after the limit, so the result
-//!   can be longer than `max_chars` visible characters.
+//!   happens. If the whole input fits, it is returned unchanged. An
+//!   unterminated comment or raw block hides the rest of the input from the
+//!   visible count.
+//! - Visible length counts Unicode scalar values after entity-shaped tokens are
+//!   kept together as one unit (names and code points are not validated).
+//!   With `max_chars = 0` every piece is cut, including a leading doctype. The
+//!   ellipsis is added after the limit, so the result can be longer than
+//!   `max_chars` visible characters.
 //! - Word-boundary truncation backs up to the last whitespace in the kept text
 //!   and drops that whitespace. If no whitespace exists, it keeps the hard cut.
 //! - No CSS, DOM serialization or HTML entity validation is performed.

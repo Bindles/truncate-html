@@ -154,3 +154,44 @@ fn malformed_unterminated_tag_stays_safe_and_short() {
     assert_eq!(truncate_html("abc <b", 2, "..."), "ab...");
     assert_eq!(truncate_html("abc <b", 10, "..."), "abc <b");
 }
+
+#[test]
+fn unclosed_comment_is_invisible_and_does_not_crash() {
+    let html = "<p>Hi<!-- never closed";
+    assert_eq!(truncate_html(html, 4, "..."), html);
+    assert_eq!(truncate_html(html, 1, "..."), "<p>H...</p>");
+    let leading = "<!-- closed? -->visible";
+    assert_eq!(truncate_html(leading, 3, "..."), "vis...");
+}
+
+#[test]
+fn zero_limit_drops_leading_doctype() {
+    assert_eq!(
+        truncate_html("<!DOCTYPE html><p>Hello</p>", 0, "..."),
+        "..."
+    );
+}
+
+#[test]
+fn word_boundary_handles_entities_and_trailing_whitespace() {
+    assert_eq!(
+        truncate_html_words("<p>Hello   world</p>", 8, "..."),
+        "<p>Hello...</p>"
+    );
+    assert_eq!(
+        truncate_html_words("<p>a&amp;b c</p>", 4, "..."),
+        "<p>a&amp;b...</p>"
+    );
+    assert_eq!(
+        truncate_html_words("<p>a&amp;b c</p>", 2, "..."),
+        "<p>a&amp;...</p>"
+    );
+}
+
+#[test]
+fn misnested_closing_tag_closes_inner_open_tags() {
+    assert_eq!(
+        truncate_html("<div><b><i>abc</b>def</div>", 5, "..."),
+        "<div><b><i>abc</b>de...</div>"
+    );
+}

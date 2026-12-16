@@ -62,14 +62,14 @@ assert_eq!(truncate_with("<p>Hello world again</p>", &options), "<p>Hello…</p>
 
 ## Behaviour notes
 
-- **Visible characters** are Unicode scalar values in text nodes. Tags, comments, declarations and tag attributes do not count. An HTML entity such as `&amp;` or `&#x1F600;` counts as one unit and is copied whole, never split.
+- **Visible characters** are Unicode scalar values in text nodes. Tags, comments, declarations and tag attributes do not count. Anything shaped like an entity (`&name;`, `&#123;` or `&#x1F600;`) counts as one unit and is copied whole, never split; entity names and code points are not validated or decoded.
 - **Tags are never split.** The tokenizer scans quoted attributes, so `>` inside a quoted attribute does not end a tag. Text inside `<script>` and `<style>` blocks is skipped with the block.
-- **Balanced output.** Every non-void opening tag still open at the cut is closed in reverse order. A closing tag closes its matching open tag and any unclosed tags above it. Void elements (`area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`, `link`, `meta`, `param`, `source`, `track`, `wbr`) and self-closing tags such as `<hr/>` are never closed again.
-- **Comments and raw blocks.** HTML comments are removed, and `<script>` / `<style>` blocks are removed, but only when truncation happens. If the input fits within `max_chars`, it is returned unchanged, comments included.
+- **Balanced output.** Every non-void opening tag still open at the cut is closed in reverse order, using lowercase names. A closing tag closes its matching open tag and any unclosed tags above it. Void elements (`area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`, `link`, `meta`, `param`, `source`, `track`, `wbr`) and self-closing tags such as `<hr/>` are never closed again.
+- **Comments and raw blocks.** HTML comments are removed, and `<script>` / `<style>` blocks are removed, but only when truncation happens. If the input fits within `max_chars`, it is returned unchanged, comments included. An unterminated comment or raw block swallows the rest of the input and contributes no visible characters; an unclosed raw block therefore leaves the whole input unchanged.
 - **Word boundary.** When the next kept character is inside a word, the cut moves back to the last whitespace in the kept text. Kept trailing whitespace is dropped. If no whitespace exists before the cut, the hard cut is kept. Punctuation is treated like any non-whitespace character.
 - **Ellipsis.** The ellipsis is appended after the visible limit and is not counted toward `max_chars`. It is escaped as text (`&`, `<`, `>` become entities) so an ellipsis cannot inject tags. An empty ellipsis adds nothing.
-- **Zero limit.** `max_chars = 0` returns only the escaped ellipsis, with no wrapper tags.
-- **Doctype and processing instructions** are preserved before the cut, count zero visible characters, and never go on the closing stack.
+- **Zero limit.** `max_chars = 0` returns only the escaped ellipsis, with no wrapper tags. The cut happens before every piece, so even a leading doctype or processing instruction is dropped.
+- **Doctype and processing instructions** before a non-zero cut are preserved, count zero visible characters, and never go on the closing stack.
 - **Allocation behaviour.** Tokenization borrows slices from the input, so text units, entities and tag names do not allocate. The public wrappers call one internal truncation routine and do not build an options value. Closing tags are found with a case-insensitive byte scan instead of lowercasing the remaining input.
 
 ## Divergences and limits
@@ -89,7 +89,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-features
 ```
 
-The suite covers short inputs, nested tags, siblings, void and self-closing tags, quoted attributes, entities, Unicode, word boundaries, zero limits, custom ellipsis escaping, comments, script/style blocks, doctypes, malformed tags and stray closing tags.
+The suite covers short inputs, nested tags, siblings, void and self-closing tags, quoted attributes, entities, Unicode, word boundaries and trailing whitespace, zero limits with doctypes, custom ellipsis escaping, comments and unterminated comments, script/style blocks, doctypes, malformed tags and stray closing tags.
 
 ## License
 
